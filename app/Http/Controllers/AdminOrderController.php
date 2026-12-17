@@ -5,7 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Menu;
 use App\Models\Order;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 class AdminOrderController extends Controller
@@ -33,6 +36,7 @@ class AdminOrderController extends Controller
         $totalMenu = class_exists(Menu::class) ? Menu::count() : 0;
         $totalPesanan = class_exists(Order::class) ? Order::count() : 0;
         $totalPendapatan = 0;
+
         if (class_exists(Order::class)) {
             $queryPendapatan = Order::whereNotIn('status', ['Dibatalkan', 'Menunggu']);
 
@@ -43,11 +47,17 @@ class AdminOrderController extends Controller
                         ->orWhere('payment_status', 'lunas')
                         ->orWhereNull('payment_status');
                 });
+            } elseif (Schema::hasColumn('orders', 'status_pembayaran')) {
+                $queryPendapatan->where(function ($q) {
+                    $q->where('status_pembayaran', 'paid')
+                        ->orWhere('status_pembayaran', 'settlement')
+                        ->orWhere('status_pembayaran', 'lunas')
+                        ->orWhereNull('status_pembayaran');
+                });
             }
 
             $totalPendapatan = (float) $queryPendapatan->sum('total');
         }
-
 
         $totalPelanggan = 0;
         if (class_exists(Order::class)) {
@@ -154,6 +164,8 @@ class AdminOrderController extends Controller
     public function ordersId($id)
     {
         $order = Order::with('items')->findOrFail($id);
+        $this->syncMidtransPaymentStatus($order);
+        $order->refresh()->load('items');
 
         return view('admin.orders-id', compact('order'));
     }
@@ -172,6 +184,10 @@ class AdminOrderController extends Controller
                 'total' => 0,
             ]);
         }
+
+        $this->syncMidtransPaymentStatus($order);
+        $order->refresh()->load('items');
+
         $subtotal = (float) $order->items->sum(function ($item) {
             if (isset($item->subtotal) && (float) $item->subtotal > 0) {
                 return (float) $item->subtotal;
@@ -244,6 +260,7 @@ class AdminOrderController extends Controller
 
         return back()->with('success', 'Pesanan berhasil dibatalkan.');
     }
+
     public function simulatePayment(Request $request, $id)
     {
         $request->validate([
@@ -261,7 +278,7 @@ class AdminOrderController extends Controller
             $updates['metode_pembayaran'] = $metode;
         }
 
-        $now = \Illuminate\Support\Carbon::now();
+        $now = Carbon::now();
 
         if ($action === 'paid') {
             $refCode = (Schema::hasColumn('orders', 'reference_code') && !empty($order->reference_code))
@@ -324,5 +341,95 @@ class AdminOrderController extends Controller
         }
 
         return redirect()->back()->with('success', $message);
+    }
+
+    private function syncMidtransPaymentStatus(Order $order): void
+    {
+        $serverKey = trim((string) config('midtrans.server_key', ''));
+        $isProduction = (bool) config('midtrans.is_production', false);
+
+        if ($serverKey === '' || empty($order->reference_code)) {
+            return;
+        }
+
+        $currentPayment = $order->status_pembayaran ?? $order->payment_status ?? null;
+        if (in_array($currentPayment, ['paid', 'settlement', 'lunas'], true)) {
+            return;
+        }
+
+        $baseUrl = $isProduction
+            ? 'https://api.midtrans.com'
+            : 'https://api.sandbox.midtrans.com';
+
+        $url = $baseUrl . '/v2/' . urlencode($order->reference_code) . '/status';
+
+       try {
+            $response = Http::withBasicAuth($serverKey, '')
+                ->acceptJson()
+                ->timeout(10)
+                ->get($url);
+
+            if (!$response->successful()) {
+                return;
+            }
+
+            Log::info('Respons Midtrans status', [
+                'order_id'       => $order->kode_order,
+                'body'           => $response->json(),
+                'reference_code' => $order->reference_code,
+                'http_status'    => $response->status(),
+                'tx_status'      => $response->json('transaction_status'),
+                'fraud_status'   => $response->json('fraud_status'),
+            ]);
+
+            $data = $response->json();
+            $txStatus = $data['transaction_status'] ?? null;
+            $fraudStatus = $data['fraud_status'] ?? null;
+
+            $isPaid = ($txStatus === 'settlement')
+                || ($txStatus === 'capture' && ($fraudStatus === null || $fraudStatus === 'accept'));
+
+            if ($isPaid) {
+                $updates = [];
+                $now = Carbon::now();
+
+                foreach (['status_pembayaran', 'payment_status'] as $col) {
+                    if (Schema::hasColumn('orders', $col)) {
+                        $updates[$col] = 'paid';
+                    }
+                }
+
+                if (Schema::hasColumn('orders', 'paid_at')) {
+                    $updates['paid_at'] = $order->paid_at ?: $now;
+                }
+
+                if (Schema::hasColumn('orders', 'status') && in_array($order->status, ['Menunggu', 'Pending'])) {
+                    $updates['status'] = 'Diproses';
+                }
+
+                if (!empty($updates)) {
+                    $order->forceFill($updates)->save();
+                }
+            } elseif (in_array($txStatus, ['expire', 'cancel', 'deny', 'failure'], true)) {
+                $mappedStatus = $txStatus === 'expire' ? 'expired' : 'failed';
+                $updates = [];
+
+                foreach (['status_pembayaran', 'payment_status'] as $col) {
+                    if (Schema::hasColumn('orders', $col)) {
+                        $updates[$col] = $mappedStatus;
+                    }
+                }
+
+                if (!empty($updates)) {
+                    $order->forceFill($updates)->save();
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Gagal sinkronisasi status Midtrans', [
+                'order_id'       => $order->kode_order,
+                'reference_code' => $order->reference_code,
+                'error'          => $e->getMessage(),
+            ]);
+        }
     }
 }

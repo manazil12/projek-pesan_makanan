@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Order;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 class CheckoutController extends Controller
 {
@@ -32,10 +34,10 @@ class CheckoutController extends Controller
             return redirect()->route('cart')->with('error', 'Keranjang masih kosong.');
         }
 
-      
         $request->validate([
             'nama_depan'        => 'required|string|max:100',
             'nama_belakang'     => 'nullable|string|max:100',
+            'email'             => 'nullable|email|max:150',
             'no_hp'             => 'required|string|max:30',
             'kota'              => 'nullable|string|max:100',
             'alamat_detail'     => 'nullable|string|max:255',
@@ -94,19 +96,105 @@ class CheckoutController extends Controller
         session()->put('last_order_id', $order->id);
         session()->forget('cart');
 
-    
-        if ($order->metode_pembayaran === 'dana') {
-            if ($order->payment_url) {
-                return redirect()->away($order->payment_url);
+        if ($order->metode_pembayaran !== 'cod') {
+            $snapResult = $this->createMidtransTransaction($order, $request->email);
+
+            if ($snapResult['success'] && !empty($snapResult['redirect_url'])) {
+                $order->update([
+                    'reference_code' => $snapResult['midtrans_order_id'],
+                    'payment_url'    => $snapResult['redirect_url'],
+                ]);
+
+                return redirect()->away($snapResult['redirect_url']);
             }
 
             return redirect()
                 ->route('order.tracking', ['kode' => $order->kode_order])
-                ->with('success', 'Pesanan ' . $order->kode_order . ' dibuat dengan metode DANA (menunggu integrasi payment gateway).');
+                ->with(
+                    'success',
+                    'Pesanan ' . $order->kode_order . ' berhasil dibuat (' . ($snapResult['message'] ?? 'menunggu proses pembayaran') . ').'
+                );
         }
 
         return redirect()
             ->route('order.tracking', ['kode' => $order->kode_order])
             ->with('success', 'Pesanan ' . $order->kode_order . ' berhasil dibuat.');
+    }
+
+    private function createMidtransTransaction(Order $order, ?string $email = null): array
+    {
+        $serverKey = trim((string) config('midtrans.server_key', ''));
+        $isProduction = (bool) config('midtrans.is_production', false);
+
+        if ($serverKey === '') {
+            return [
+                'success' => false,
+                'message' => 'MIDTRANS_SERVER_KEY belum diisi',
+            ];
+        }
+
+        $snapUrl = $isProduction
+            ? 'https://app.midtrans.com/snap/v1/transactions'
+            : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
+
+        // Tambah suffix unik agar tidak bentrok dengan order_id lama di Midtrans Sandbox
+        $midtransOrderId = $order->kode_order . '-' . time();
+        $grossAmount = max(1, (int) round((float) $order->total));
+        $cleanPhone = preg_replace('/[^0-9+]/', '', (string) $order->no_hp);
+
+        $payload = [
+            'transaction_details' => [
+                'order_id'     => $midtransOrderId,
+                'gross_amount' => $grossAmount,
+            ],
+            'customer_details' => [
+                'first_name' => $order->nama_pelanggan ?: 'Pelanggan',
+                'email'      => $email ?: 'pelanggan@example.com',
+                'phone'      => $cleanPhone ?: '081234567890',
+            ],
+        ];
+
+        try {
+            $response = Http::withBasicAuth($serverKey, '')
+                ->acceptJson()
+                ->asJson()
+                ->timeout(15)
+                ->post($snapUrl, $payload);
+
+            if ($response->successful()) {
+                $data = $response->json();
+                $redirectUrl = $data['redirect_url'] ?? null;
+
+                if ($redirectUrl) {
+                    return [
+                        'success'           => true,
+                        'midtrans_order_id' => $midtransOrderId,
+                        'redirect_url'      => $redirectUrl,
+                        'token'             => $data['token'] ?? null,
+                    ];
+                }
+            }
+
+            Log::warning('Midtrans Snap gagal membuat transaksi', [
+                'order_id' => $order->kode_order,
+                'status'   => $response->status(),
+                'body'     => $response->body(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'gagal terhubung ke Midtrans (HTTP ' . $response->status() . ')',
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('Midtrans Snap exception', [
+                'order_id' => $order->kode_order,
+                'error'    => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'koneksi ke Midtrans terganggu',
+            ];
+        }
     }
 }
