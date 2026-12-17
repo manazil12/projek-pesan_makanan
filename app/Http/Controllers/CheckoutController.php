@@ -32,7 +32,7 @@ class CheckoutController extends Controller
             return redirect()->route('cart')->with('error', 'Keranjang masih kosong.');
         }
 
-        // 1. Tambahkan validasi metode_pembayaran di sini
+      
         $request->validate([
             'nama_depan'        => 'required|string|max:100',
             'nama_belakang'     => 'nullable|string|max:100',
@@ -66,7 +66,6 @@ class CheckoutController extends Controller
         $order = DB::transaction(function () use ($request, $items, $total, $namaPelanggan, $lokasi) {
             $nextNumber = (Order::max('id') ?? 0) + 1;
 
-            // 2. Simpan nama_pelanggan, metode_pembayaran, dan status_pembayaran di sini
             $order = Order::create([
                 'kode_order'        => 'ORD-' . str_pad($nextNumber, 6, '0', STR_PAD_LEFT),
                 'nama_pelanggan'    => $namaPelanggan,
@@ -95,7 +94,7 @@ class CheckoutController extends Controller
         session()->put('last_order_id', $order->id);
         session()->forget('cart');
 
-        // 3. Cabang pembayaran DANA (nanti diisi redirect ke URL pembayaran DANA dari payment gateway)
+    
         if ($order->metode_pembayaran === 'dana') {
             if ($order->payment_url) {
                 return redirect()->away($order->payment_url);

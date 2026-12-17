@@ -32,8 +32,6 @@ class AdminOrderController extends Controller
     {
         $totalMenu = class_exists(Menu::class) ? Menu::count() : 0;
         $totalPesanan = class_exists(Order::class) ? Order::count() : 0;
-
-        // Pendapatan dihitung dari pesanan yang tidak dibatalkan dan bukan 'Menunggu'
         $totalPendapatan = 0;
         if (class_exists(Order::class)) {
             $queryPendapatan = Order::whereNotIn('status', ['Dibatalkan', 'Menunggu']);
@@ -50,7 +48,7 @@ class AdminOrderController extends Controller
             $totalPendapatan = (float) $queryPendapatan->sum('total');
         }
 
-        // Hitung pelanggan unik (prioritas berdasarkan no_hp / email / nama_pelanggan)
+
         $totalPelanggan = 0;
         if (class_exists(Order::class)) {
             if (Schema::hasColumn('orders', 'no_hp')) {
@@ -68,7 +66,6 @@ class AdminOrderController extends Controller
             }
         }
 
-        // Rekap menu terlaris + ambil foto dari order_items atau tabel menus
         $menuTerlaris = collect();
         $itemsTable = Schema::hasTable('order_items')
             ? 'order_items'

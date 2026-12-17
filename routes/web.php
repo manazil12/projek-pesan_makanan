@@ -1,6 +1,5 @@
 <?php
 
-use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AdminAppController;
 use App\Http\Controllers\AdminPageController;
 use App\Http\Controllers\AdminMenuController;
@@ -16,10 +15,8 @@ use App\Http\Controllers\OrderTrackingController;
 use App\Http\Controllers\ShopController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/admin/dashboard', [AdminOrderController::class, 'dashboard'])->name('admin.dashboard');
 // app
 Route::get('/admin/app-profile', [AdminAppController::class, 'appProfile'])->name('admin.app-profile');
-
 
 // page
 Route::get('/admin/page-login', [AdminPageController::class, 'pageLogin'])->name('admin.page-login');
@@ -57,6 +54,7 @@ Route::get('/admin/menu-cread', [AdminMenuController::class, 'index'])->name('ad
 Route::resource('admin-menus', AdminMenuController::class);
 
 // order
+Route::get('/admin/dashboard', [AdminOrderController::class, 'dashboard'])->name('admin.dashboard');
 Route::prefix('admin')->group(function () {
     Route::get('/orders', [AdminOrderController::class, 'index'])->name('admin.orders');
     Route::get('/orders-id/{id?}', [AdminOrderController::class, 'show'])->name('admin.orders-id');

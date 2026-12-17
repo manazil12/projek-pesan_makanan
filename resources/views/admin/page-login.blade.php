@@ -66,9 +66,6 @@
                                             <button type="submit" class="btn btn-primary btn-block">Masuk</button>
                                         </div>
                                     </form>
-                                    <div class="new-account mt-3">
-                                        <p>Belum punya akun? <a class="text-primary" href="{{ route('admin.page-register') }}">Daftar</a></p>
-                                    </div>
                                 </div>
                             </div>
                         </div>
