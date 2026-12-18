@@ -62,10 +62,25 @@
 						</thead>
 						<tbody>
 							@forelse ($menus as $item)
+							@php
+								$foto = trim((string) ($item->foto ?? ''));
+
+								if ($foto === '') {
+									$fotoSrc = asset('assets/images/card/pic4.jpg');
+								} elseif (\Illuminate\Support\Str::startsWith($foto, ['http://', 'https://'])) {
+									$fotoSrc = $foto;
+								} elseif (\Illuminate\Support\Str::startsWith($foto, 'storage/')) {
+									$fotoSrc = asset($foto);
+								} elseif (\Illuminate\Support\Str::startsWith($foto, 'menu-foto/')) {
+									$fotoSrc = asset('storage/' . $foto);
+								} else {
+									$fotoSrc = asset('storage/menu-foto/' . $foto);
+								}
+							@endphp
 							<tr>
 								<td>{{ $loop->iteration }}</td>
 								<td class="text-center">
-									<img src="{{ asset('storage/menu-foto/' . $item->foto) }}" class="rounded" style="width:120px">
+									<img src="{{ $fotoSrc }}" alt="{{ $item->nama_menu }}" class="rounded" style="width:120px">
 								</td>
 								<td>{{ strtoupper($item->nama_menu) }}</td>
 								<td>{{ strtoupper($item->kategori) }}</td>
@@ -125,6 +140,16 @@
 	});
 
 	function confirmDelete(id) {
+		const form = document.getElementById('delete-form-' + id);
+		if (!form) return;
+
+		if (typeof Swal === 'undefined') {
+			if (confirm('Apakah Anda Yakin? Data yang Dihapus tidak dapat diakses kembali!')) {
+				form.submit();
+			}
+			return;
+		}
+
 		Swal.fire({
 			title: 'Apakah Anda Yakin?',
 			text: 'Data yang Dihapus tidak dapat diakses kembali!!!',
@@ -134,7 +159,7 @@
 			cancelButtonText: 'Batal',
 		}).then((result) => {
 			if (result.isConfirmed) {
-				document.getElementById('delete-form-' + id).submit();
+				form.submit();
 			}
 		});
 	}
